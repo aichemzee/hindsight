@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
 import { sdk, lowLevelClient } from "@/lib/hindsight-client";
 import { wrappedEnabled } from "@/lib/wrapped";
+import { isTenantAuthEnabled } from "@/lib/auth/session";
 
 export async function GET(request: Request) {
   try {
@@ -22,7 +23,10 @@ export async function GET(request: Request) {
 
     const data = response.data as Record<string, unknown>;
     const features = (data.features ?? {}) as Record<string, boolean>;
-    features.access_key_auth = !!process.env.HINDSIGHT_CP_ACCESS_KEY;
+    // True whenever the UI holds a session the user can end — either the shared access key or
+    // tenant auth. It gates the logout control, so omitting tenant auth here leaves anyone
+    // signed in with no way to sign out.
+    features.access_key_auth = !!process.env.HINDSIGHT_CP_ACCESS_KEY || isTenantAuthEnabled();
     features.wrapped = wrappedEnabled();
     data.features = features;
 

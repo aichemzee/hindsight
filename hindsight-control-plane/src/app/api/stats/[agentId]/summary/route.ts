@@ -14,7 +14,7 @@ export async function GET(
       if (value) search.set(key, value);
     }
     const upstream = await fetch(dataplaneBankUrl(agentId, `/stats/summary?${search}`), {
-      headers: getDataplaneHeaders(),
+      headers: await getDataplaneHeaders(),
     });
     const body = await upstream.json();
     return NextResponse.json(body, { status: upstream.status });

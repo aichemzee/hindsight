@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
     appendTagFilter(query, readTagFilter(request.nextUrl.searchParams));
     const path = `/pages/search?${query}`;
     const response = await fetch(dataplaneBankUrl(bankId, path), {
-      headers: getDataplaneHeaders(),
+      headers: await getDataplaneHeaders(),
     });
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: response.statusText }));

@@ -20,7 +20,7 @@ export async function GET(
     }
     const response = await fetch(
       dataplaneBankUrl(bankId, `/pages/${encodeURIComponent(decodeURIComponent(pageId))}`),
-      { headers: getDataplaneHeaders() }
+      { headers: await getDataplaneHeaders() }
     );
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: response.statusText }));

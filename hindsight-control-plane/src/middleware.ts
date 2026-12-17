@@ -3,7 +3,14 @@ import type { NextRequest } from "next/server";
 import { localizeApiErrorPayload } from "@/lib/i18n/api-errors";
 import createIntlMiddleware from "next-intl/middleware";
 
-import { ACCESS_KEY_COOKIE, SESSION_REQUIRED_HEADER, verifySessionToken } from "@/lib/auth/session";
+import {
+  ACCESS_KEY_COOKIE,
+  SESSION_REQUIRED_HEADER,
+  getSessionSecret,
+  isTenantAuthEnabled,
+  readTenantSessionKey,
+  verifySessionToken,
+} from "@/lib/auth/session";
 import { sanitizeReturnTo, stripBasePath, withBasePath } from "@/lib/base-path";
 import { routing } from "@/i18n/routing";
 import { maxUploadBytes } from "@/lib/upload-limit";
@@ -23,8 +30,29 @@ const PUBLIC_PATTERNS = [
 
 const intlMiddleware = createIntlMiddleware(routing);
 
+/**
+ * A session is valid if it satisfies EITHER configured mode: the shared access
+ * key, or a tenant session carrying the user's own API key.
+ */
+async function isAuthenticatedRequest(request: NextRequest, accessKey: string | undefined) {
+  const sessionCookie = request.cookies.get(ACCESS_KEY_COOKIE)?.value;
+
+  if (accessKey && (await verifySessionToken(sessionCookie, accessKey))) {
+    return true;
+  }
+
+  if (isTenantAuthEnabled()) {
+    return (await readTenantSessionKey(sessionCookie, getSessionSecret())) !== null;
+  }
+
+  return false;
+}
+
 export async function middleware(request: NextRequest) {
   const accessKey = process.env.HINDSIGHT_CP_ACCESS_KEY;
+  // Tenant auth gates the app just as the shared key does — without this, turning
+  // on tenant auth alone would leave every route unauthenticated.
+  const authRequired = Boolean(accessKey) || isTenantAuthEnabled();
   const { pathname } = request.nextUrl;
   const appPathname = stripBasePath(pathname);
 
@@ -46,7 +74,7 @@ export async function middleware(request: NextRequest) {
         { status: 413 }
       );
     }
-    if (!accessKey) {
+    if (!authRequired) {
       return NextResponse.next();
     }
 
@@ -55,8 +83,7 @@ export async function middleware(request: NextRequest) {
       return NextResponse.next();
     }
 
-    const sessionCookie = request.cookies.get(ACCESS_KEY_COOKIE)?.value;
-    const isAuthenticated = await verifySessionToken(sessionCookie, accessKey);
+    const isAuthenticated = await isAuthenticatedRequest(request, accessKey);
 
     if (!isAuthenticated) {
       return NextResponse.json(
@@ -77,13 +104,12 @@ export async function middleware(request: NextRequest) {
   // Page routes: enforce auth first, then delegate to the i18n middleware for
   // locale negotiation and rewriting. With localePrefix "never" the locale is
   // never in the path, so appPathname is already the canonical route.
-  if (accessKey) {
+  if (authRequired) {
     const isPublic = PUBLIC_PATTERNS.some((pattern) => appPathname.startsWith(pattern));
     const isLogin = appPathname === "/login";
 
     if (!isPublic || isLogin) {
-      const sessionCookie = request.cookies.get(ACCESS_KEY_COOKIE)?.value;
-      const isAuthenticated = await verifySessionToken(sessionCookie, accessKey);
+      const isAuthenticated = await isAuthenticatedRequest(request, accessKey);
 
       if (isLogin) {
         // Already signed in: skip the key form and continue where the link pointed.

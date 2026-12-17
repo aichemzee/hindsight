@@ -97,7 +97,7 @@ export async function streamUpload(request: Request, segments: string[]): Promis
   const contentType = request.headers.get("content-type");
   const upstream = await send(segments, {
     method: "POST",
-    headers: getDataplaneHeaders(contentType ? { "Content-Type": contentType } : {}),
+    headers: await getDataplaneHeaders(contentType ? { "Content-Type": contentType } : {}),
     body: request.body,
     // Required by Node's fetch to send a streamed request body.
     duplex: "half",
@@ -121,7 +121,7 @@ export async function streamBinary(
   const range = request.headers.get("range");
   const upstream = await send(segments, {
     method: "GET",
-    headers: getDataplaneHeaders(range ? { Range: range } : {}),
+    headers: await getDataplaneHeaders(range ? { Range: range } : {}),
   });
   if (upstream instanceof NextResponse) return upstream;
 

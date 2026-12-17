@@ -1,8 +1,15 @@
 /**
- * Shared Hindsight API client instance for the control plane.
- * Configured to connect to the dataplane API server.
+ * Hindsight API clients for the control plane.
+ *
+ * The dataplane API key is resolved PER REQUEST, never baked in at module scope. With
+ * tenant auth on (HINDSIGHT_CP_TENANT_AUTH=true) it is the signed-in person's own key,
+ * read from their session, so one control plane serves many users and the API — which
+ * resolves a key to its own tenant schema — enforces the boundary. Hence:
+ * getDataplaneHeaders() is async, lowLevelClient sets the key in a request interceptor,
+ * and the high-level client is built per request by getHindsightClient().
  */
 
+import { cookies } from "next/headers";
 import {
   HindsightClient,
   HindsightError,
@@ -12,6 +19,13 @@ import {
 } from "@vectorize-io/hindsight-client";
 import { version } from "../../package.json";
 
+import {
+  ACCESS_KEY_COOKIE,
+  getSessionSecret,
+  isTenantAuthEnabled,
+  readTenantSessionKey,
+} from "@/lib/auth/session";
+
 export const DATAPLANE_URL = process.env.HINDSIGHT_CP_DATAPLANE_API_URL || "http://localhost:8888";
 const DATAPLANE_API_KEY = process.env.HINDSIGHT_CP_DATAPLANE_API_KEY || "";
 
@@ -19,12 +33,31 @@ const DATAPLANE_API_KEY = process.env.HINDSIGHT_CP_DATAPLANE_API_KEY || "";
 export const USER_AGENT = `hindsight-control-plane/${version}`;
 
 /**
+ * The dataplane API key for the current request.
+ *
+ * In tenant mode this is the caller's own key, taken from their session, and there is
+ * deliberately NO fallback to HINDSIGHT_CP_DATAPLANE_API_KEY: falling back would quietly
+ * serve a request with no valid session using a shared key, the one failure that would
+ * defeat the whole point. Middleware already rejects those requests; this is the second lock.
+ */
+export async function getDataplaneApiKey(): Promise<string | undefined> {
+  if (!isTenantAuthEnabled()) {
+    return DATAPLANE_API_KEY || undefined;
+  }
+  const token = (await cookies()).get(ACCESS_KEY_COOKIE)?.value;
+  return (await readTenantSessionKey(token, getSessionSecret())) ?? undefined;
+}
+
+/**
  * Auth headers for direct fetch calls to the dataplane API.
  */
-export function getDataplaneHeaders(extra?: Record<string, string>): Record<string, string> {
+export async function getDataplaneHeaders(
+  extra?: Record<string, string>
+): Promise<Record<string, string>> {
   const headers: Record<string, string> = { "User-Agent": USER_AGENT, ...extra };
-  if (DATAPLANE_API_KEY) {
-    headers["Authorization"] = `Bearer ${DATAPLANE_API_KEY}`;
+  const apiKey = await getDataplaneApiKey();
+  if (apiKey) {
+    headers["Authorization"] = `Bearer ${apiKey}`;
   }
   return headers;
 }
@@ -54,23 +87,34 @@ export function dataplaneFileDownloadUrl(storageKey: string): string | null {
 }
 
 /**
- * High-level client with convenience methods
+ * High-level client with convenience methods, for the current request's key.
  */
-export const hindsightClient = new HindsightClient({
-  baseUrl: DATAPLANE_URL,
-  apiKey: DATAPLANE_API_KEY || undefined,
-  userAgent: USER_AGENT,
-});
+export async function getHindsightClient(): Promise<HindsightClient> {
+  return new HindsightClient({
+    baseUrl: DATAPLANE_URL,
+    apiKey: await getDataplaneApiKey(),
+    userAgent: USER_AGENT,
+  });
+}
 
 /**
- * Low-level client for direct SDK access
+ * Low-level client for direct SDK access. One module-scope instance serves every user:
+ * the interceptor sets the current request's key on each call (it runs inside the route
+ * handler's request scope, so cookies() resolves to that request).
  */
 export const lowLevelClient = createClient(
   createConfig({
     baseUrl: DATAPLANE_URL,
-    headers: getDataplaneHeaders(),
+    headers: { "User-Agent": USER_AGENT },
   })
 );
+lowLevelClient.interceptors.request.use(async (request) => {
+  const apiKey = await getDataplaneApiKey();
+  if (apiKey) {
+    request.headers.set("Authorization", `Bearer ${apiKey}`);
+  }
+  return request;
+});
 
 /**
  * Export SDK functions for direct API access

@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const response = await fetch(url, { headers: getDataplaneHeaders() });
+    const response = await fetch(url, { headers: await getDataplaneHeaders() });
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: response.statusText }));
       return NextResponse.json(error, { status: response.status });
