@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Client } from "@vectorize-io/hindsight-client";
 import { version } from "../../package.json";
 
 const cookieJar = vi.hoisted(() => new Map<string, string>());
@@ -19,14 +20,12 @@ async function load(env: Record<string, string>) {
 }
 
 // Run a request through the low-level client and capture what it would send.
-async function sentAuthorization(lowLevelClient: {
-  get: (o: object) => Promise<unknown>;
-}): Promise<string | null> {
+async function sentAuthorization(lowLevelClient: Client): Promise<string | null> {
   let auth: string | null = null;
   await lowLevelClient.get({
     url: "/v1/default/banks",
-    fetch: async (request: Request) => {
-      auth = request.headers.get("Authorization");
+    fetch: async (input: RequestInfo | URL) => {
+      auth = (input as Request).headers.get("Authorization");
       return new Response("{}", { headers: { "Content-Type": "application/json" } });
     },
   });
